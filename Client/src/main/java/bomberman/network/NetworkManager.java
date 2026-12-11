@@ -4,9 +4,11 @@ import bomberman.model.GameState;
 import bomberman.sound.ClientSoundEvents;
 import bomberman.sound.GameEvent;
 
-import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -23,9 +25,11 @@ public final class NetworkManager {
     private final String endpoint;
     private volatile SignalRWebSocket hub;
     private volatile boolean ready;
+    private volatile boolean joined;
     private volatile String connectionStatus = "Connecting to server...";
-    private volatile boolean gameFull;
+    private volatile boolean connectionEnded;
     private volatile boolean closing;
+    private volatile boolean waitingForPosition;
 
     public NetworkManager(GameState gameState, Runnable onStateUpdated,
                           ClientSoundEvents soundEvents) {
@@ -41,7 +45,7 @@ public final class NetworkManager {
         this.endpoint = Objects.requireNonNull(endpoint, "endpoint");
     }
 
-    private static int integer(List<Object> args, int index) {
+    private static int integer(List<?> args, int index) {
         Object result = args.get(index);
         if (!(result instanceof Number value)) {
             throw new IllegalArgumentException("Expected integer SignalR argument at index " + index);
@@ -63,14 +67,16 @@ public final class NetworkManager {
                     gameState.applyArenaSnapshot(string(args, 0), integer(args, 1),
                             integer(args, 2), string(args, 3));
             case "PlayerSlot" -> gameState.setLocalPlayerSlot(integer(args, 0));
-            case "GameFull" -> {
-                gameFull = true;
-                connectionStatus = "The game already has two players.";
-                SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(null,
-                        "This game already has two players."));
+            case "GameFull" -> endConnection(args.isEmpty()
+                    ? "This game already has two players." : string(args, 0));
+            case "Position" -> {
+                gameState.setPlayerPosition(integer(args, 0), integer(args, 1));
+                waitingForPosition = false;
             }
-            case "Position" -> gameState.setPlayerPosition(integer(args, 0), integer(args, 1));
-            case "PlayerHealth" -> gameState.setPlayerHealth(integer(args, 0));
+            case "PlayerHealth" -> {
+                gameState.setPlayerHealth(integer(args, 0));
+                joined = true;
+            }
             case "OtherPlayerSpawned" -> {
                 String id = string(args, 0);
                 gameState.updateOtherPlayer(id, integer(args, 1), integer(args, 2));
@@ -79,24 +85,27 @@ public final class NetworkManager {
             case "OtherPlayerPosition" -> gameState.updateOtherPlayer(
                     string(args, 0), integer(args, 1), integer(args, 2));
             case "PlayerLeft" -> gameState.removeOtherPlayer(string(args, 0));
-            case "PlayerDied" -> {
-                soundEvents.onGameEvent(GameEvent.PLAYER_DIED);
-                SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(null,
-                        "You died! Restart the game to play again."));
+            case "PlayerDied" -> soundEvents.onGameEvent(GameEvent.PLAYER_DIED);
+            case "MatchResults" -> {
+                gameState.setMatchResults(integer(args, 0), readResultRows(args.get(1)));
+                ready = false;
+                hub.close();
             }
             case "BombPlaced" -> {
                 gameState.addBomb(integer(args, 1), integer(args, 2), 60, string(args, 0));
                 soundEvents.onGameEvent(GameEvent.BOMB_PLACED);
             }
+            case "BombRemoved" ->
+                    gameState.removeBomb(integer(args, 1), integer(args, 2), string(args, 0));
             case "Exploded" -> {
-                int x = integer(args, 1);
-                int y = integer(args, 2);
-                gameState.removeBomb(x, y);
-                gameState.addExplosion(x, y, integer(args, 3));
+                int[][] cells = readBlastCells(args.get(4));
+                String ownerId = string(args, 0);
+                gameState.removeBomb(integer(args, 1), integer(args, 2), ownerId);
+                gameState.addExplosion(ownerId, cells);
                 soundEvents.onGameEvent(GameEvent.EXPLOSION);
             }
             case "ExplosionFinished" ->
-                    gameState.removeExplosion(integer(args, 1), integer(args, 2), 60);
+                    gameState.removeExplosion(string(args, 0));
             case "EnemyPosition" -> gameState.updateEnemyPosition(
                     string(args, 0), integer(args, 1), integer(args, 2));
             case "EnemySpawned" -> gameState.updateEnemy(
@@ -109,12 +118,52 @@ public final class NetworkManager {
         notifyUI();
     }
 
+    private static int[][] readBlastCells(Object argument) {
+        if (!(argument instanceof List<?> cells)) {
+            throw new IllegalArgumentException("Expected a list of blast cells");
+        }
+        int[][] coordinates = new int[cells.size()][2];
+        for (int i = 0; i < cells.size(); i++) {
+            if (!(cells.get(i) instanceof List<?> cell) || cell.size() != 2) {
+                throw new IllegalArgumentException("Expected two blast cell coordinates");
+            }
+            coordinates[i][0] = integer(cell, 0);
+            coordinates[i][1] = integer(cell, 1);
+        }
+        return coordinates;
+    }
+
+    private static List<Map<String, Integer>> readResultRows(Object argument) {
+        if (!(argument instanceof List<?> rows) || rows.isEmpty()) {
+            throw new IllegalArgumentException("Expected player rows in match results");
+        }
+        List<Map<String, Integer>> results = new ArrayList<>();
+        for (Object row : rows) {
+            if (!(row instanceof Map<?, ?> fields)) {
+                throw new IllegalArgumentException("Expected a match result for each player");
+            }
+            Map<String, Integer> result = new HashMap<>();
+            for (String column : List.of("slot", "health", "blocks", "enemies", "opponents", "points")) {
+                if (!(fields.get(column) instanceof Number value)) {
+                    throw new IllegalArgumentException("Missing match result: " + column);
+                }
+                result.put(column, value.intValue());
+            }
+            results.add(Map.copyOf(result));
+        }
+        return results;
+    }
+
     private void notifyUI() {
         if (onStateUpdated != null) SwingUtilities.invokeLater(onStateUpdated);
     }
 
     public boolean isConnected() {
-        return ready;
+        return ready && joined && !connectionEnded;
+    }
+
+    public boolean hasConnectionEnded() {
+        return connectionEnded;
     }
 
     public String getConnectionStatus() {
@@ -122,29 +171,33 @@ public final class NetworkManager {
     }
 
     public void connect() {
+        connect(null);
+    }
+
+    public void connect(String arenaChoice) {
+        String address = arenaChoice == null ? endpoint
+                : endpoint + (endpoint.contains("?") ? "&" : "?") + "arena=" + arenaChoice;
         Thread thread = new Thread(() -> {
+            if (closing) return;
             try {
-                connectionStatus = "Connecting to " + endpoint;
-                notifyUI();
                 SignalRWebSocket connection = new SignalRWebSocket(
-                        endpoint, this::onServerInvocation, this::onDisconnected);
+                        address, this::onServerInvocation, this::onDisconnected);
                 hub = connection;
+                if (closing) {
+                    connection.close();
+                    return;
+                }
                 connection.connect();
-                if (closing || gameFull) return;
-                ready = true;
-                connectionStatus = "Connected";
+                synchronized (this) {
+                    if (closing || connectionEnded) return;
+                    ready = true;
+                    connectionStatus = joined ? "Connected" : "Joining match...";
+                }
                 notifyUI();
             } catch (Exception e) {
-                if (closing) return;
-                ready = false;
-                connectionStatus = "Cannot connect to the server";
+                if (closing || connectionEnded) return;
                 System.err.println("Bomberman connection failed: " + e.getMessage());
-                notifyUI();
-                if (!gameFull) {
-                    SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(null,
-                            "Cannot connect to server. Start the C# Server with 'dotnet run'.\n"
-                                    + "Details: " + e.getMessage()));
-                }
+                endConnection("Cannot connect to the server. Check that the server is running.");
             }
         }, "signalr-connect");
         thread.setDaemon(true);
@@ -152,27 +205,37 @@ public final class NetworkManager {
     }
 
     private void onDisconnected(String reason) {
+        endConnection("Disconnected: " + reason);
+    }
+
+    private synchronized void endConnection(String status) {
+        if (closing || connectionEnded) return;
         ready = false;
-        if (!closing && !gameFull) {
-            connectionStatus = "Disconnected: " + reason;
-            notifyUI();
-            System.err.println("Bomberman server disconnected: " + reason);
-        }
+        connectionStatus = status;
+        connectionEnded = true;
+        notifyUI();
+    }
+
+    private boolean canPlay() {
+        return isConnected() && gameState.getPlayerHealth() > 0 && gameState.getMatchResults().isEmpty();
     }
 
     public void sendMove(int targetX, int targetY) {
         SignalRWebSocket connection = hub;
-        if (ready && connection != null) connection.send("Move", targetX, targetY);
+        if (canPlay() && connection != null && !waitingForPosition) {
+            waitingForPosition = true;
+            connection.send("Move", targetX, targetY);
+        }
     }
 
     public void sendPlaceBomb() {
         SignalRWebSocket connection = hub;
-        if (ready && connection != null) connection.send("PlaceBomb");
+        if (canPlay() && connection != null) connection.send("PlaceBomb");
     }
 
     public void sendUndo() {
         SignalRWebSocket connection = hub;
-        if (ready && connection != null) connection.send("Undo");
+        if (canPlay() && connection != null) connection.send("Undo");
     }
 
     public void disconnect() {

@@ -4,6 +4,7 @@ package bomberman.model;
 import java.awt.Point;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -16,6 +17,8 @@ public class GameState {
     private volatile int arenaWidth = 11;
     private volatile int arenaHeight = 9;
     private volatile int playerHealth = 3;
+    private int winningPlayerSlot;
+    private volatile List<Map<String, Integer>> matchResults = List.of();
 
     private final Map<String, Point> otherPlayers =
             new ConcurrentHashMap<>();
@@ -28,6 +31,7 @@ public class GameState {
 
     private final List<Explosion> explosions =
             Collections.synchronizedList(new ArrayList<>());
+    private final Map<String, List<Explosion>> explosionsByOwner = new HashMap<>();
 
     private final Map<String, EnemyView> enemies =
             new ConcurrentHashMap<>();
@@ -95,6 +99,14 @@ public class GameState {
         return playerHealth;
     }
 
+    public void setMatchResults(int winningPlayerSlot, List<Map<String, Integer>> results) {
+        this.winningPlayerSlot = winningPlayerSlot;
+        this.matchResults = List.copyOf(results);
+    }
+
+    public int getWinningPlayerSlot() { return winningPlayerSlot; }
+    public List<Map<String, Integer>> getMatchResults() { return matchResults; }
+
     public void setPlayerHealth(int health) {
         playerHealth = Math.max(0, Math.min(3, health));
     }
@@ -136,11 +148,9 @@ public class GameState {
         bombs.add(new Bomb(x, y, radius, ownerId));
     }
 
-    public void removeBomb(int x, int y) {
+    public void removeBomb(int x, int y, String ownerId) {
         synchronized (bombs) {
-            bombs.removeIf(bomb ->
-                    bomb.isAt(x, y)
-                    || bomb.isAt(x - 15, y - 15));
+            bombs.removeIf(bomb -> bomb.isAt(x, y) && ownerId.equals(bomb.getOwnerId()));
         }
     }
 
@@ -148,26 +158,22 @@ public class GameState {
         return explosions;
     }
 
-    public void addExplosion(int x, int y, int radius) {
-        // Render a cross using 30px cells.
-        int step = 30;
-
-        for (int offset = -radius; offset <= radius; offset += step) {
-            explosions.add(new Explosion(x + offset, y));
-
-            if (offset != 0) {
-                explosions.add(new Explosion(x, y + offset));
-            }
+    public void addExplosion(String ownerId, int[][] cells) {
+        List<Explosion> blast = new ArrayList<>();
+        for (int[] cell : cells) {
+            blast.add(new Explosion(cell[0], cell[1]));
+        }
+        synchronized (explosions) {
+            List<Explosion> previous = explosionsByOwner.put(ownerId, blast);
+            if (previous != null) explosions.removeAll(previous);
+            explosions.addAll(blast);
         }
     }
 
-    public void removeExplosion(int x, int y, int radius) {
+    public void removeExplosion(String ownerId) {
         synchronized (explosions) {
-            explosions.removeIf(explosion ->
-                    (explosion.getY() == y
-                            && Math.abs(explosion.getX() - x) <= radius)
-                    || (explosion.getX() == x
-                            && Math.abs(explosion.getY() - y) <= radius));
+            List<Explosion> blast = explosionsByOwner.remove(ownerId);
+            if (blast != null) explosions.removeAll(blast);
         }
     }
 

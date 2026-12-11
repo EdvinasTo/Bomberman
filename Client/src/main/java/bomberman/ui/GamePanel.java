@@ -12,7 +12,9 @@ import bomberman.ui.visual.*;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.ActionEvent;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 public class GamePanel extends JPanel {
     private final GameState gameState;
@@ -28,11 +30,7 @@ public class GamePanel extends JPanel {
 
     private int moveDx;
     private int moveDy;
-
-    private boolean left;
-    private boolean right;
-    private boolean up;
-    private boolean down;
+    private final Set<String> heldMovementKeys = new HashSet<>();
 
     public GamePanel(GameState gameState, NetworkManager networkManager) {
         this.gameState = gameState;
@@ -42,7 +40,7 @@ public class GamePanel extends JPanel {
         setBackground(Color.WHITE);
         setFocusable(true);
 
-        movementTimer = new Timer(100, e -> sendMovement());
+        movementTimer = new Timer(30, e -> sendMovement());
         setVisualFactory(new StandardVisualFactory());
         setupKeyBindings();
     }
@@ -62,10 +60,9 @@ public class GamePanel extends JPanel {
     }
 
     private void setupKeyBindings() {
-        bindMoveKey("LEFT", "left", -5, 0);
-        bindMoveKey("RIGHT", "right", 5, 0);
-        bindMoveKey("UP", "up", 0, -5);
-        bindMoveKey("DOWN", "down", 0, 5);
+        for (String key : new String[]{"LEFT", "RIGHT", "UP", "DOWN", "W", "A", "S", "D"}) {
+            bindMoveKey(key);
+        }
 
         getInputMap(WHEN_IN_FOCUSED_WINDOW)
                 .put(KeyStroke.getKeyStroke("pressed SPACE"), "DROP_BOMB");
@@ -98,11 +95,9 @@ public class GamePanel extends JPanel {
         });
     }
 
-    private void bindMoveKey(
-            String key, String direction, int dx, int dy) {
-
-        String pressed = direction + "_PRESSED";
-        String released = direction + "_RELEASED";
+    private void bindMoveKey(String key) {
+        String pressed = key + "_PRESSED";
+        String released = key + "_RELEASED";
 
         getInputMap(WHEN_IN_FOCUSED_WINDOW).put(
                 KeyStroke.getKeyStroke("pressed " + key), pressed);
@@ -113,50 +108,61 @@ public class GamePanel extends JPanel {
         getActionMap().put(pressed, new AbstractAction() {
             @Override
             public void actionPerformed(ActionEvent e) {
-                setDirection(direction, true);
-                updateMovementDirection();
+                if (heldMovementKeys.add(key)) updateMovementDirection(true);
             }
         });
 
         getActionMap().put(released, new AbstractAction() {
             @Override
             public void actionPerformed(ActionEvent e) {
-                setDirection(direction, false);
-                updateMovementDirection();
+                if (heldMovementKeys.remove(key)) updateMovementDirection(false);
             }
         });
     }
 
-    private void setDirection(String direction, boolean pressed) {
-        switch (direction) {
-            case "left" -> left = pressed;
-            case "right" -> right = pressed;
-            case "up" -> up = pressed;
-            case "down" -> down = pressed;
-        }
+    private boolean isDirectionHeld(String arrow, String letter) {
+        return heldMovementKeys.contains(arrow) || heldMovementKeys.contains(letter);
     }
 
-    private void updateMovementDirection() {
-        moveDx = (right ? 5 : 0) - (left ? 5 : 0);
-        moveDy = (down ? 5 : 0) - (up ? 5 : 0);
+    private void updateMovementDirection(boolean keyPressed) {
+        int dx = (isDirectionHeld("RIGHT", "D") ? 1 : 0) - (isDirectionHeld("LEFT", "A") ? 1 : 0);
+        int dy = (isDirectionHeld("DOWN", "S") ? 1 : 0) - (isDirectionHeld("UP", "W") ? 1 : 0);
+        int step = dx != 0 && dy != 0 ? 3 : 4;
+        boolean directionChanged = moveDx != dx * step || moveDy != dy * step;
+        moveDx = dx * step;
+        moveDy = dy * step;
 
         if (moveDx == 0 && moveDy == 0) {
             movementTimer.stop();
-        } else if (!movementTimer.isRunning()) {
-            movementTimer.start();
+        } else {
+            if (!movementTimer.isRunning()) movementTimer.start();
+            if (keyPressed && directionChanged) sendMovement();
         }
     }
 
     private void sendMovement() {
-        if (moveDx == 0 && moveDy == 0) {
-            movementTimer.stop();
+        Window window = SwingUtilities.getWindowAncestor(this);
+        if (window == null || !window.isFocused()) {
+            stopMovement();
             return;
         }
 
-        networkManager.sendMove(
-                gameState.getPlayerX() + moveDx,
-                gameState.getPlayerY() + moveDy
-        );
+        synchronized (gameState) {
+            networkManager.sendMove(gameState.getPlayerX() + moveDx, gameState.getPlayerY() + moveDy);
+        }
+    }
+
+    private void stopMovement() {
+        movementTimer.stop();
+        heldMovementKeys.clear();
+        moveDx = 0;
+        moveDy = 0;
+    }
+
+    @Override
+    public void removeNotify() {
+        stopMovement();
+        super.removeNotify();
     }
 
     @Override

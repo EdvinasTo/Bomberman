@@ -1,5 +1,4 @@
 
-using System.Collections.Concurrent;
 using Bomberman.Server.src.Controllers;
 using Bomberman.Server.src.Interfaces;
 using Bomberman.Server.src.Patterns.Singleton;
@@ -12,12 +11,11 @@ public sealed class BombService : IBombService
     private readonly IHubContext<GameHub> _hubContext;
     private readonly IPlayerService _playerService;
     private readonly GameManager _gameManager = GameManager.Instance;
-    private readonly ConcurrentDictionary<string, byte> _runningBombs = new();
+    private readonly Dictionary<string, (int X, int Y, object Id)> _runningBombs = new();
 
     private const int BombDelayMs = 3000;
     private const int ExplosionDurationMs = 500;
-    private const int BlastRadius = 60;
-    private const int EntitySize = 30;
+    private const int BlastRadius = GameManager.BlockSize;
 
     public BombService(
         IHubContext<GameHub> hubContext,
@@ -32,121 +30,114 @@ public sealed class BombService : IBombService
         if (string.IsNullOrWhiteSpace(connectionId))
             return;
 
-        if (!_gameManager.TryStartPlayerBomb(connectionId))
-            return;
-
-        if (!_runningBombs.TryAdd(connectionId, 0))
-        {
-            _gameManager.FinishPlayerBomb(connectionId);
-            return;
-        }
-
+        var bombId = new object();
         try
         {
-            var position = _playerService.GetPosition(connectionId);
+            int round;
+            int bombX;
+            int bombY;
+            Task placed;
+            lock (_gameManager.RoundLock)
+            {
+                if (!_gameManager.CanPlay(connectionId) ||
+                    !_gameManager.TryStartPlayerBomb(connectionId, out var center))
+                    return;
 
-            int bombX = position.X + EntitySize / 2;
-            int bombY = position.Y + EntitySize / 2;
+                round = _gameManager.RoundNumber;
+                (bombX, bombY) = center;
+                _runningBombs.Add(connectionId, (bombX, bombY, bombId));
+                var recipients = _playerService.GetAllPositions().Select(player => player.Key).ToArray();
+                placed = _hubContext.Clients.Clients(recipients)
+                    .SendAsync("BombPlaced", connectionId, bombX, bombY);
+            }
 
-            await _hubContext.Clients.All.SendAsync(
-                "BombPlaced", connectionId, position.X, position.Y);
-
+            await placed;
             await Task.Delay(BombDelayMs);
 
-            await _hubContext.Clients.All.SendAsync(
-                "Exploded", connectionId, bombX, bombY, BlastRadius);
-
-            foreach (var player in _playerService.GetAllPositions())
+            var messages = new List<Task>();
+            lock (_gameManager.RoundLock)
             {
-                int health = _playerService.ApplyExplosionDamage(
-                    player.Key, bombX, bombY, BlastRadius);
+                if (!_gameManager.IsRoundActive || round != _gameManager.RoundNumber ||
+                    !_runningBombs.TryGetValue(connectionId, out var running) || running.Id != bombId)
+                    return;
 
-                await _hubContext.Clients.Client(player.Key)
-                    .SendAsync("PlayerHealth", health);
-
-                if (health <= 0)
+                _gameManager.MarkBombExploded(connectionId);
+                var cells = _gameManager.GetBlastCells(bombX, bombY, BlastRadius);
+                var blastCenters = cells.Select(cell => new[]
                 {
-                    await _hubContext.Clients.Client(player.Key)
-                        .SendAsync("PlayerDied");
+                    cell.X + GameManager.BlockSize / 2,
+                    cell.Y + GameManager.BlockSize / 2
+                }).ToArray();
+                messages.Add(_hubContext.Clients.All.SendAsync(
+                    "Exploded", connectionId, bombX, bombY, BlastRadius, blastCenters));
+
+                int opponentsDefeated = 0;
+                foreach (var player in _playerService.GetAllPositions())
+                {
+                    if (!_gameManager.CanPlay(player.Key)) continue;
+
+                    int health = _playerService.ApplyExplosionDamage(
+                        player.Key, bombX, bombY, BlastRadius);
+                    var recipient = _hubContext.Clients.Client(player.Key);
+                    messages.Add(recipient.SendAsync("PlayerHealth", health));
+                    if (health == 0)
+                    {
+                        if (player.Key != connectionId) opponentsDefeated++;
+                        messages.Add(recipient.SendAsync("PlayerDied"));
+                    }
                 }
+
+                int enemiesDefeated = 0;
+                foreach (var pair in _gameManager.GetEnemies())
+                {
+                    var enemy = pair.Value;
+                    if (!GameManager.IsInBlast(enemy.Position.X, enemy.Position.Y, cells))
+                        continue;
+
+                    enemy.TakeDamage(1);
+                    messages.Add(_hubContext.Clients.All.SendAsync(
+                        "EnemyHealth", pair.Key, enemy.Health));
+                    if (enemy.IsDead && _gameManager.RemoveEnemy(pair.Key))
+                        enemiesDefeated++;
+                }
+
+                int blocksDestroyed = _gameManager.DestroyBlocksInBlast(bombX, bombY, BlastRadius).Count;
+                _gameManager.AddScore(connectionId, blocksDestroyed, enemiesDefeated, opponentsDefeated);
+                _gameManager.FinishRoundIfDecided(enemiesHaveSpawned: enemiesDefeated > 0);
             }
 
-            foreach (var pair in _gameManager.GetEnemies())
-            {
-                var enemy = pair.Value;
-
-                if (!IsEnemyHit(
-                        enemy.Position.X,
-                        enemy.Position.Y,
-                        bombX,
-                        bombY,
-                        BlastRadius))
-                {
-                    continue;
-                }
-
-                enemy.TakeDamage(1);
-
-                if (enemy.IsDead)
-                {
-                    _gameManager.RemoveEnemy(pair.Key);
-
-                    await _hubContext.Clients.All.SendAsync(
-                        "EnemyHealth", pair.Key, 0);
-
-                    await _hubContext.Clients.All.SendAsync(
-                        "EnemyRemoved", pair.Key);
-                }
-                else
-                {
-                    await _hubContext.Clients.All.SendAsync(
-                        "EnemyHealth", pair.Key, enemy.Health);
-                }
-            }
-
-            foreach (var block in _gameManager.DestroyBlocksInBlast(
-                         bombX, bombY, BlastRadius))
-            {
-                await _hubContext.Clients.All.SendAsync(
-                    "BlockDestroyed", block.X, block.Y);
-            }
-
+            await Task.WhenAll(messages);
             await Task.Delay(ExplosionDurationMs);
 
-            await _hubContext.Clients.All.SendAsync(
-                "ExplosionFinished", connectionId, bombX, bombY);
+            Task finished;
+            lock (_gameManager.RoundLock)
+            {
+                if (round != _gameManager.RoundNumber) return;
+                finished = _hubContext.Clients.All.SendAsync(
+                    "ExplosionFinished", connectionId, bombX, bombY);
+            }
+            await finished;
         }
         finally
         {
-            _runningBombs.TryRemove(connectionId, out _);
-            _gameManager.FinishPlayerBomb(connectionId);
+            lock (_gameManager.RoundLock)
+            {
+                if (_runningBombs.TryGetValue(connectionId, out var running) && running.Id == bombId)
+                {
+                    _runningBombs.Remove(connectionId);
+                    _gameManager.FinishPlayerBomb(connectionId);
+                }
+            }
         }
-    }
-
-    private static bool IsEnemyHit(
-        int enemyX,
-        int enemyY,
-        int bombX,
-        int bombY,
-        int radius)
-    {
-        int enemyCenterX = enemyX + EntitySize / 2;
-        int enemyCenterY = enemyY + EntitySize / 2;
-
-        bool horizontalHit =
-            Math.Abs(enemyCenterY - bombY) <= EntitySize / 2 &&
-            Math.Abs(enemyCenterX - bombX) <= radius + EntitySize / 2;
-
-        bool verticalHit =
-            Math.Abs(enemyCenterX - bombX) <= EntitySize / 2 &&
-            Math.Abs(enemyCenterY - bombY) <= radius + EntitySize / 2;
-
-        return horizontalHit || verticalHit;
     }
 
     public void RemovePlayerBomb(string connectionId)
     {
-        _runningBombs.TryRemove(connectionId, out _);
-        _gameManager.FinishPlayerBomb(connectionId);
+        lock (_gameManager.RoundLock)
+        {
+            if (!_runningBombs.Remove(connectionId, out var bomb)) return;
+            _gameManager.FinishPlayerBomb(connectionId);
+            _ = _hubContext.Clients.All.SendAsync("BombRemoved", connectionId, bomb.X, bomb.Y);
+        }
     }
 }

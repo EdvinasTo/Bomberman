@@ -20,6 +20,9 @@ public sealed class EnemyService : BackgroundService
     private readonly MovementStrategyCreator _chaseCreator = new ChasePlayerCreator();
     private readonly MovementStrategyCreator _fleeCreator = new FleeFromPlayerCreator();
     private readonly Dictionary<string, IEnemyPrototype> _prototypes = new();
+    private readonly Dictionary<string, long> _nextContactHitAt = new();
+
+    private const int ContactDamageCooldownMs = 1000;
 
     private static readonly GridPosition[] SpawnPositions =
     {
@@ -43,119 +46,95 @@ public sealed class EnemyService : BackgroundService
     protected override async Task ExecuteAsync(
         CancellationToken stoppingToken)
     {
-        SpawnEnemies();
-
+        int spawnedRound = 0;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                var players = _playerService.GetAllPositions();
-
-                if (players.Count > 0)
+                var messages = new List<Task>();
+                lock (_gameManager.RoundLock)
                 {
-                    foreach (var pair in _gameManager.GetEnemies())
+                    if (_gameManager.IsRoundActive)
                     {
-                        var enemy = pair.Value;
-
-                        var target = players
-                            .OrderBy(p => DistanceSquared(
-                                enemy.Position.X,
-                                enemy.Position.Y,
-                                p.Value.X,
-                                p.Value.Y))
-                            .First();
-
-                        double distance = Math.Sqrt(DistanceSquared(
-                            enemy.Position.X,
-                            enemy.Position.Y,
-                            target.Value.X,
-                            target.Value.Y));
-
-                        if (enemy.Health <= 1)
+                        if (spawnedRound != _gameManager.RoundNumber)
                         {
-                            enemy.SetMovementCreator(_fleeCreator);
+                            _nextContactHitAt.Clear();
+                            SpawnEnemies();
+                            spawnedRound = _gameManager.RoundNumber;
                         }
-                        else if (distance <= 180)
-                        {
-                            enemy.SetMovementCreator(_chaseCreator);
-                        }
-                        else if (distance <= 300)
-                        {
-                            enemy.SetMovementCreator(_randomCreator);
-                        }
-                        else
-                        {
-                            enemy.SetMovementCreator(_patrolCreator);
-                        }
-
-                        enemy.UpdateBehavior();
-
-                        Console.WriteLine(
-                            $"Enemy {pair.Key} | HP: {enemy.Health} | " +
-                            $"Strategy: {enemy.MovementStrategy.GetType().Name}");
-
-                        var previousPosition = enemy.Position;
-
-                        var position = enemy.MoveToward(
-                            new GridPosition(
-                                target.Value.X,
-                                target.Value.Y),
-                            0, 0, 610, 450);
-
-                        if (!_gameManager.CanOccupy(
-                                position.X,
-                                position.Y))
-                        {
-                            enemy.SetPosition(previousPosition);
-                            position = previousPosition;
-                        }
-
-                        await _hubContext.Clients.All.SendAsync(
-                            "EnemyPosition",
-                            pair.Key,
-                            position.X,
-                            position.Y,
-                            stoppingToken);
-
-                        foreach (var player in players)
-                        {
-                            if (_gameManager.GetPlayerHealth(player.Key) <= 0)
-                                continue;
-
-                            if (!IsTouching(
-                                    position.X,
-                                    position.Y,
-                                    player.Value.X,
-                                    player.Value.Y))
-                            {
-                                continue;
-                            }
-
-                            int health = _playerService.ApplyDamage(player.Key, 1);
-
-                            await _hubContext.Clients.Client(player.Key)
-                                .SendAsync(
-                                    "PlayerHealth",
-                                    health,
-                                    stoppingToken);
-
-                            if (health <= 0)
-                            {
-                                await _hubContext.Clients.Client(player.Key)
-                                    .SendAsync(
-                                        "PlayerDied",
-                                        stoppingToken);
-                            }
-                        }
+                        UpdateEnemies(messages, stoppingToken);
+                        _gameManager.FinishRoundIfDecided(enemiesHaveSpawned: true);
                     }
                 }
-
+                await Task.WhenAll(messages);
                 await Task.Delay(100, stoppingToken);
             }
             catch (OperationCanceledException)
                 when (stoppingToken.IsCancellationRequested)
             {
                 break;
+            }
+        }
+    }
+
+    private void UpdateEnemies(List<Task> messages, CancellationToken stoppingToken)
+    {
+        var players = _playerService.GetAllPositions();
+        long now = Environment.TickCount64;
+        foreach (var cooldown in _nextContactHitAt.ToArray())
+        {
+            if (cooldown.Value <= now) _nextContactHitAt.Remove(cooldown.Key);
+        }
+
+        foreach (var pair in _gameManager.GetEnemies())
+        {
+            var enemy = pair.Value;
+            var target = players.MinBy(p =>
+                DistanceSquared(enemy.Position.X, enemy.Position.Y, p.Value.X, p.Value.Y));
+            double distance = Math.Sqrt(DistanceSquared(
+                enemy.Position.X, enemy.Position.Y, target.Value.X, target.Value.Y));
+
+            if (enemy.Health <= 1)
+                enemy.SetMovementCreator(_fleeCreator);
+            else if (distance <= 180)
+                enemy.SetMovementCreator(_chaseCreator);
+            else if (distance <= 300)
+                enemy.SetMovementCreator(_randomCreator);
+            else
+                enemy.SetMovementCreator(_patrolCreator);
+
+            enemy.UpdateBehavior();
+
+            Console.WriteLine(
+                $"Enemy {pair.Key} | HP: {enemy.Health} | " +
+                $"Strategy: {enemy.MovementStrategy.GetType().Name}");
+
+            var previousPosition = enemy.Position;
+            var position = enemy.MoveToward(
+                new GridPosition(target.Value.X, target.Value.Y), 0, 0, 610, 450);
+
+            if (!_gameManager.CanOccupy(position.X, position.Y))
+            {
+                enemy.SetPosition(previousPosition);
+                position = previousPosition;
+            }
+
+            messages.Add(_hubContext.Clients.All.SendAsync(
+                "EnemyPosition", pair.Key, position.X, position.Y, stoppingToken));
+
+            foreach (var player in players)
+            {
+                if (!_gameManager.CanPlay(player.Key) ||
+                    _nextContactHitAt.ContainsKey(player.Key) ||
+                    !IsTouching(position.X, position.Y, player.Value.X, player.Value.Y))
+                    continue;
+
+                int health = _playerService.ApplyDamage(player.Key, 1);
+                _nextContactHitAt[player.Key] = Environment.TickCount64 + ContactDamageCooldownMs;
+                var recipient = _hubContext.Clients.Client(player.Key);
+                messages.Add(recipient.SendAsync("PlayerHealth", health, stoppingToken));
+                if (health == 0)
+                    messages.Add(recipient.SendAsync("PlayerDied", stoppingToken));
             }
         }
     }

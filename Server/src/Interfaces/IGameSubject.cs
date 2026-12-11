@@ -1,8 +1,10 @@
 namespace Bomberman.Server.src.Patterns.Observer;
 
-public enum GameEventType { BlockDestroyed, EnemyRemoved, PlayerLeft }
+public enum GameEventType { BlockDestroyed, EnemyRemoved, PlayerLeft, MatchResults }
 
-public record GameEvent(GameEventType Type, string? Id = null, int X = 0, int Y = 0);
+public record GameEvent(GameEventType Type, string? Id = null, int X = 0, int Y = 0,
+    int WinnerSlot = 0,
+    (string PlayerId, int Slot, int Health, int Blocks, int Enemies, int Opponents)[]? Results = null);
 
 public interface IGameSubject {
     void subscribe(IGameObserver o);
