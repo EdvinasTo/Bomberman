@@ -32,3 +32,7 @@ VS Code terminale: `java -version`, `javac -version`, `dotnet --version`. JDK tu
 
 **Apribojimai:** šioje aplinkoje Java kodas sukompiliuotas ir tinklo mainai patikrinti su bandomuoju WebSocket/SignalR protokolo serveriu. Pilnas C# serverio paleidimas ir abiejų klientų integracija nėra patikrinti, nes nėra .NET 9 SDK.
 
+## Kliento greitaveikos matavimas
+
+[Paleidimo, CPU ir RAM matavimas „Hard“ arenoje](benchmarks/client/README.md)
+
