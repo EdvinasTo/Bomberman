@@ -17,6 +17,8 @@ import java.util.Map;
 import java.util.Set;
 
 public class GamePanel extends JPanel {
+    private static final TileAppearanceFactory TILE_APPEARANCES = new TileAppearanceFactory();
+
     private final GameState gameState;
     private final NetworkManager networkManager;
     private final Timer movementTimer;
@@ -41,7 +43,7 @@ public class GamePanel extends JPanel {
         setFocusable(true);
 
         movementTimer = new Timer(30, e -> sendMovement());
-        setVisualFactory(new StandardVisualFactory());
+        setVisualFactory(new StandardVisualFactory(TILE_APPEARANCES));
         setupKeyBindings();
     }
 
@@ -79,8 +81,8 @@ public class GamePanel extends JPanel {
         getActionMap().put("CHANGE_THEME", new AbstractAction() {
             @Override public void actionPerformed(ActionEvent e) {
                 setVisualFactory(neonTheme
-                        ? new StandardVisualFactory()
-                        : new NeonVisualFactory());
+                        ? new StandardVisualFactory(TILE_APPEARANCES)
+                        : new NeonVisualFactory(TILE_APPEARANCES));
             }
         });
 

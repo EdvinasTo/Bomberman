@@ -25,17 +25,18 @@ public final class ClipSoundAdapter implements IGameSound {
             throw new IOException("Sound resource not found: " + resource);
         }
 
+        Clip clip = null;
         try (InputStream buffered = new BufferedInputStream(stream);
              AudioInputStream audio = AudioSystem.getAudioInputStream(buffered)) {
-            Clip clip = AudioSystem.getClip();
-            try {
-                clip.open(audio);
-                return new ClipSoundAdapter(clip);
-            } catch (IOException | LineUnavailableException | RuntimeException e) {
+            clip = AudioSystem.getClip();
+            clip.open(audio);
+        } catch (IOException | LineUnavailableException | RuntimeException e) {
+            if (clip != null) {
                 clip.close();
-                throw e;
             }
+            throw e;
         }
+        return new ClipSoundAdapter(clip);
     }
 
     @Override

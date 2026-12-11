@@ -34,7 +34,12 @@ public final class ClientSoundEvents implements AutoCloseable {
     public static ClientSoundEvents createDefault() {
         ClientSoundEvents events = new ClientSoundEvents();
         events.registerResource(GameEvent.BOMB_PLACED, "/sounds/bomb-placed.wav");
-        events.registerResource(GameEvent.EXPLOSION, "/sounds/explosion.wav");
+        String soundUrl = "/sounds/explosion.wav";
+        IGameSound explosion = new LazyGameSoundProxy(soundUrl);
+        if (Boolean.getBoolean("bomberman.sound.logExplosion")) {
+            explosion = new LoggingGameSoundProxy(explosion);
+        }
+        events.register(GameEvent.EXPLOSION, explosion);
         events.registerResource(GameEvent.PLAYER_DIED, "/sounds/player-died.wav");
         return events;
     }

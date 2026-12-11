@@ -36,3 +36,9 @@ VS Code terminale: `java -version`, `javac -version`, `dotnet --version`. JDK tu
 
 [Paleidimo, CPU ir RAM matavimas „Hard“ arenoje](benchmarks/client/README.md)
 
+## Proxy keitimas
+
+```powershell
+# Paleidimas Su LoggingGameSoundProxy
+java "-Dbomberman.sound.logExplosion=true" -cp "Client\target\proxy-check\classes;Client\src\main\resources" bomberman.Main
+```
