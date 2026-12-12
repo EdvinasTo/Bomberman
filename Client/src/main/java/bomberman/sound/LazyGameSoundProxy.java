@@ -44,7 +44,13 @@ public final class LazyGameSoundProxy implements IGameSound {
         } catch (IOException | UnsupportedAudioFileException | LineUnavailableException
                  | IllegalArgumentException | SecurityException e) {
             closed = true;
-            System.err.println("Sound disabled for " + GameEvent.EXPLOSION + ": " + e.getMessage());
+            String sound = switch (soundUrl) {
+                case "/sounds/bomb-placed.wav" -> GameEvent.BOMB_PLACED.name();
+                case "/sounds/explosion.wav" -> GameEvent.EXPLOSION.name();
+                case "/sounds/player-died.wav" -> GameEvent.PLAYER_DIED.name();
+                default -> soundUrl;
+            };
+            System.err.println("Sound disabled for " + sound + ": " + e.getMessage());
             return null;
         }
     }

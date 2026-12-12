@@ -34,23 +34,20 @@ public final class ClientSoundEvents implements AutoCloseable {
     public static ClientSoundEvents createDefault() {
         ClientSoundEvents events = new ClientSoundEvents();
         events.registerResource(GameEvent.BOMB_PLACED, "/sounds/bomb-placed.wav");
-        String soundUrl = "/sounds/explosion.wav";
-        IGameSound explosion = new LazyGameSoundProxy(soundUrl);
-        if (Boolean.getBoolean("bomberman.sound.logExplosion")) {
-            explosion = new LoggingGameSoundProxy(explosion);
-        }
-        events.register(GameEvent.EXPLOSION, explosion);
+        events.registerResource(GameEvent.EXPLOSION, "/sounds/explosion.wav");
         events.registerResource(GameEvent.PLAYER_DIED, "/sounds/player-died.wav");
         return events;
     }
 
     private void registerResource(GameEvent event, String resource) {
-        try {
-            register(event, ClipSoundAdapter.load(resource));
-        } catch (IOException | UnsupportedAudioFileException | LineUnavailableException
-                | IllegalArgumentException | SecurityException e) {
-            System.err.println("Sound disabled for " + event + ": " + e.getMessage());
+        IGameSound sound = new LazyGameSoundProxy(resource);
+        if (event == GameEvent.EXPLOSION && Boolean.getBoolean("bomberman.sound.logExplosion")) {
+            sound = new LoggingGameSoundProxy(sound);
         }
+        if (sound instanceof ClipSoundAdapter) {
+            throw new IllegalStateException("Default sounds must load lazily");
+        }
+        register(event, sound);
     }
 
     @Override
