@@ -1,10 +1,11 @@
 using System.Collections.Concurrent;
 using Bomberman.Server.Blocks;
 using Bomberman.Server.src.Models;
+using Bomberman.Server.src.Patterns.Iterator;
 
 namespace Bomberman.Server.src.Builder;
 
-public sealed class Arena
+public sealed class Arena : IIterableCollection<ArenaTile>
 {
     public const int TileSize = 60;
 
@@ -60,6 +61,33 @@ public sealed class Arena
                 return false;
 
         return true;
+    }
+
+    public IGameIterator<ArenaTile> CreateIterator() =>
+        new ArenaTileIterator(ExportTiles().ToCharArray(), Width);
+
+    public bool IsValidLayout()
+    {
+        if (Width <= 0 || Height <= 0)
+            return false;
+
+        var iterator = CreateIterator();
+        int visited = 0;
+        while (iterator.HasNext())
+        {
+            var tile = iterator.Next();
+            var block = GetBlock(tile.X, tile.Y);
+            char expectedKind = block == null ? '.' : block.IsDestructible ? '+' : '#';
+            if (tile.Row * Width + tile.Column != visited++ ||
+                tile.Kind is not ('.' or '#' or '+') ||
+                tile.Kind != expectedKind ||
+                tile.IsObstacle != (block != null))
+                return false;
+        }
+
+        return visited == Width * Height &&
+               IsWalkable(Player1Spawn.X, Player1Spawn.Y) &&
+               IsWalkable(Player2Spawn.X, Player2Spawn.Y);
     }
 
     // One character per cell, row-major; # = solid, + = destructible, . = floor.

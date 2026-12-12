@@ -1,6 +1,8 @@
 using Bomberman.Server.src.Builder;
+using Bomberman.Server.src.Interfaces;
 using Bomberman.Server.src.Models;
 using Bomberman.Server.src.Patterns.Command;
+using Bomberman.Server.src.Patterns.Iterator;
 using Bomberman.Server.src.Patterns.Singleton;
 using Microsoft.AspNetCore.SignalR;
 using Server.src.Facade;
@@ -53,6 +55,16 @@ public sealed class GameHub : Hub
                 ? SendPositionAsync(playerId, _facade.GetPosition(playerId))
                 : Task.CompletedTask;
         }
+    }
+
+    public IReadOnlyList<string> GetCommandHistory()
+    {
+        IGameIterator<ICommand> iterator =
+            _invoker.GetHistory(Context.ConnectionId).CreateIterator();
+        var history = new List<string>();
+        while (iterator.HasNext())
+            history.Add(iterator.Next().GetType().Name);
+        return history;
     }
 
     private Task SendPositionAsync(string playerId, PlayerPosition position) =>

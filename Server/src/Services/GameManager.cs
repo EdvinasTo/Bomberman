@@ -6,6 +6,7 @@ using Bomberman.Server.Blocks.Damage;
 using Bomberman.Server.src.Models;
 using Bomberman.Server.src.Patterns.Strategy;
 using Bomberman.Server.src.Patterns.Observer;
+using Bomberman.Server.src.Patterns.Iterator;
 
 namespace Bomberman.Server.src.Patterns.Singleton;
 
@@ -15,6 +16,7 @@ public sealed class GameManager : IGameSubject
     private static readonly object syncRoot = new();
 
     private readonly ConcurrentDictionary<string, Player> _players = new();
+    private readonly ConnectedPlayerCollection _connectedPlayers;
     private readonly ConcurrentDictionary<string, PlayerPosition> _playerPositions = new();
     private readonly ConcurrentDictionary<string, (int X, int Y, bool IsArmed)> _playersWithActiveBombs = new();
     private Arena _arena = null!;
@@ -36,8 +38,12 @@ public sealed class GameManager : IGameSubject
 
     private GameManager()
     {
+        _connectedPlayers = new ConnectedPlayerCollection(_players);
         ConfigureArena(ArenaDifficulty.Easy);
     }
+
+    public IGameIterator<KeyValuePair<string, Player>> CreateConnectedPlayerIterator() =>
+        _connectedPlayers.CreateIterator();
 
     public ArenaDifficulty Difficulty => _difficulty;
     public int ArenaWidth => _arena.Width;

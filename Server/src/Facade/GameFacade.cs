@@ -2,6 +2,7 @@
 using Bomberman.Server.src.Models;
 using Bomberman.Server.src.Patterns.Singleton;
 using Microsoft.AspNetCore.DataProtection.KeyManagement.Internal;
+using Bomberman.Server.src.Patterns.Iterator;
 
 namespace Server.src.Facade;
 
@@ -52,8 +53,18 @@ public class GameFacade
     public PlayerPosition JoinPlayer(string id) =>
         _playerService.GetPosition(id);
 
-    public IEnumerable<KeyValuePair<string, PlayerPosition>> GetOtherPlayers(string id) =>
-        _playerService.GetAllPositions().Where(p => p.Key != id);
+    public IEnumerable<KeyValuePair<string, PlayerPosition>> GetOtherPlayers(string id)
+    {
+        IGameIterator<KeyValuePair<string, Player>> iterator =
+            _gameManager.CreateConnectedPlayerIterator();
+        while (iterator.HasNext())
+        {
+            var player = iterator.Next();
+            if (player.Key != id)
+                yield return new KeyValuePair<string, PlayerPosition>(
+                    player.Key, _playerService.GetPosition(player.Key));
+        }
+    }
 
     public IEnumerable<(string Id, int X, int Y, int Health)> GetEnemies() =>
         _gameManager.GetEnemies().Select(p =>

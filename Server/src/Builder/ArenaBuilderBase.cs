@@ -19,6 +19,8 @@ public abstract class ArenaBuilderBase : IArenaBuilder
         AddInnerWalls();
         AddDestructibleBlocks();
         SetPlayerSpawnPositions();
+        if (!_arena.IsValidLayout())
+            throw new InvalidOperationException("The generated arena layout is invalid.");
         return _arena;
     }
 
