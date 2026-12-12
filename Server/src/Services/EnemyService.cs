@@ -54,6 +54,14 @@ public sealed class EnemyService : BackgroundService
                 var messages = new List<Task>();
                 lock (_gameManager.RoundLock)
                 {
+                    if (_gameManager.IsRoundStarting &&
+                        spawnedRound != _gameManager.RoundNumber)
+                    {
+                        _nextContactHitAt.Clear();
+                        SpawnEnemies();
+                        spawnedRound = _gameManager.RoundNumber;
+                    }
+
                     if (_gameManager.IsRoundActive)
                     {
                         if (spawnedRound != _gameManager.RoundNumber)

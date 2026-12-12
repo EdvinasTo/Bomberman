@@ -20,6 +20,9 @@ public class HubGameObserver : IGameObserver
         if (e.Type == GameEventType.PlayerLeft)
             return _hub.Clients.All.SendAsync("PlayerLeft", e.Id);
 
+        if (e.Type == GameEventType.RoundStateChanged)
+            return _hub.Clients.All.SendAsync("RoundState", e.Id);
+
         if (e.Type == GameEventType.MatchResults && e.Results is { } results)
             return _hub.Clients.Clients(results.Select(row => row.PlayerId).ToArray())
                 .SendAsync("MatchResults", e.WinnerSlot,

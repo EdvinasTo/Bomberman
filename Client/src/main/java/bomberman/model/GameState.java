@@ -17,6 +17,7 @@ public class GameState {
     private volatile int arenaWidth = 11;
     private volatile int arenaHeight = 9;
     private volatile int playerHealth = 3;
+    private volatile String roundState = "WaitingForPlayers";
     private int winningPlayerSlot;
     private volatile List<Map<String, Integer>> matchResults = List.of();
 
@@ -97,6 +98,11 @@ public class GameState {
 
     public int getPlayerHealth() {
         return playerHealth;
+    }
+
+    public String getRoundState() { return roundState; }
+    public void setRoundState(String state) {
+        roundState = state == null ? "WaitingForPlayers" : state;
     }
 
     public void setMatchResults(int winningPlayerSlot, List<Map<String, Integer>> results) {

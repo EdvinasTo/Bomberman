@@ -7,6 +7,7 @@ using Bomberman.Server.src.Models;
 using Bomberman.Server.src.Patterns.Strategy;
 using Bomberman.Server.src.Patterns.Observer;
 using Bomberman.Server.src.Patterns.Iterator;
+using Bomberman.Server.src.Patterns.State;
 
 namespace Bomberman.Server.src.Patterns.Singleton;
 
@@ -23,14 +24,15 @@ public sealed class GameManager : IGameSubject
     private ConcurrentDictionary<(int X, int Y), Block> _blocks = null!;
     private ArenaDifficulty _difficulty = ArenaDifficulty.Easy;
     private ArenaDifficulty _defaultDifficulty = ArenaDifficulty.Easy;
+    private ArenaDifficulty? _pendingDifficulty;
     private readonly ConcurrentDictionary<string, int> _playerSlots = new();
+    private readonly GameRoundContext _roundContext = new();
     private readonly ConcurrentDictionary<string, Enemy> _enemies = new();
     private readonly Dictionary<string, (int Blocks, int Enemies, int Opponents)> _scores = new();
 
     private readonly ConcurrentDictionary<IGameObserver, byte> _observers = new(); // observers
 
     private int _roundNumber;
-    private bool _roundFinished;
 
     private const int PlayerSize = 30;
     internal const int BlockSize = Arena.TileSize;
@@ -39,6 +41,8 @@ public sealed class GameManager : IGameSubject
     private GameManager()
     {
         _connectedPlayers = new ConnectedPlayerCollection(_players);
+        _roundContext.StateChanged += state =>
+            notifyObservers(new GameEvent(GameEventType.RoundStateChanged, Id: state.Name));
         ConfigureArena(ArenaDifficulty.Easy);
     }
 
@@ -52,8 +56,10 @@ public sealed class GameManager : IGameSubject
     public PlayerPosition Player2Spawn => _arena.Player2Spawn;
     public string ArenaTiles => _arena.ExportTiles();
     internal object RoundLock => syncRoot;
-    internal bool RoundFinished => _roundFinished;
-    internal bool IsRoundActive => !_playerSlots.IsEmpty && !_roundFinished;
+    internal bool RoundFinished => _roundContext.IsFinished;
+    internal bool IsRoundStarting => _roundContext.IsStarting;
+    internal bool IsRoundActive => !_playerSlots.IsEmpty && _roundContext.AllowsGameplay;
+    internal string RoundState => _roundContext.CurrentState.Name;
 
     // Called once at server startup, before clients join.
     public void ConfigureArena(ArenaDifficulty difficulty)
@@ -83,10 +89,21 @@ public sealed class GameManager : IGameSubject
         lock (syncRoot)
         {
             if (_playerSlots.ContainsKey(connectionId)) return true;
-            if (_playerSlots.Count >= 2 || (!_playerSlots.IsEmpty && _roundFinished)) return false;
-            if (_playerSlots.IsEmpty) StartRound(difficulty ?? _defaultDifficulty);
+            if (_playerSlots.Count >= 2 || !_roundContext.AllowsPlayerRegistration) return false;
+            if (_playerSlots.IsEmpty)
+            {
+                _pendingDifficulty = difficulty ?? _defaultDifficulty;
+                _scores.Clear();
+                _enemies.Clear();
+                BuildArena(_pendingDifficulty.Value);
+            }
+
             _playerSlots[connectionId] = _playerSlots.Values.Contains(1) ? 2 : 1;
             _scores.Add(connectionId, default);
+
+            if (_playerSlots.Count == 2)
+                StartRound(_pendingDifficulty ?? _defaultDifficulty);
+
             return true;
         }
     }
@@ -124,14 +141,27 @@ public sealed class GameManager : IGameSubject
     {
         lock (syncRoot)
         {
-            if (!_playerSlots.IsEmpty)
-                throw new InvalidOperationException("Cannot start a round while players are connected.");
+            if (_playerSlots.Count != 2)
+                throw new InvalidOperationException("A round cannot start until both player slots are reserved.");
 
-            BuildArena(difficulty);
-            _enemies.Clear();
-            _scores.Clear();
-            _roundFinished = false;
-            StartNextRound();
+            if (_roundContext.IsFinished)
+                _roundContext.ReturnToWaiting();
+            if (!_roundContext.BeginStarting())
+                throw new InvalidOperationException("A round can only start while waiting for players.");
+
+            try
+            {
+                BuildArena(difficulty);
+                _enemies.Clear();
+                StartNextRound();
+                if (!_roundContext.StartCountdown())
+                    throw new InvalidOperationException("The round countdown could not be started.");
+            }
+            catch
+            {
+                _roundContext.CancelStarting();
+                throw;
+            }
         }
     }
 
@@ -155,15 +185,15 @@ public sealed class GameManager : IGameSubject
             (players.Length > 1 || !enemiesHaveSpawned || !_enemies.IsEmpty))
             return;
 
-        _roundFinished = true;
-        int winnerSlot = survivors.Length == 1 ? survivors[0].Value : 0;
-        var results = players.Select(pair =>
+        var standings = players.Select(pair =>
         {
             var score = _scores[pair.Key];
-            return (PlayerId: pair.Key, Slot: pair.Value, Health: _players[pair.Key].Health,
-                score.Blocks, score.Enemies, score.Opponents);
+            var player = _players[pair.Key];
+            return new RoundPlayerResult(pair.Key, pair.Value, player.Health,
+                player.IsAlive, score.Blocks, score.Enemies, score.Opponents);
         }).ToArray();
-        notifyObservers(new GameEvent(GameEventType.MatchResults, WinnerSlot: winnerSlot, Results: results));
+        if (_roundContext.Finish(standings) && _roundContext.FinishedResults is { } results)
+            notifyObservers(results);
     }
 
     private Player GetOrCreatePlayer(string connectionId)
@@ -373,7 +403,26 @@ public sealed class GameManager : IGameSubject
         _playersWithActiveBombs.TryRemove(connectionId, out _);
         _scores.Remove(connectionId);
         if (_playerSlots.TryRemove(connectionId, out _))
+        {
             notifyObservers(new GameEvent(GameEventType.PlayerLeft, connectionId));
+
+            if (_roundContext.IsStarting && _playerSlots.Count < 2)
+            {
+                _roundContext.CancelStarting();
+                foreach (var enemy in _enemies.ToArray())
+                    RemoveEnemy(enemy.Key);
+            }
+            else if (_playerSlots.IsEmpty)
+            {
+                if (_roundContext.IsInProgress)
+                {
+                    _roundContext.Finish(Array.Empty<RoundPlayerResult>());
+                    _roundContext.ReturnToWaiting();
+                }
+                else if (_roundContext.IsFinished)
+                    _roundContext.ReturnToWaiting();
+            }
+        }
     }
 
     public void subscribe(IGameObserver o)   => _observers.TryAdd(o, 0);

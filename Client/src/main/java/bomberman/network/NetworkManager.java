@@ -63,6 +63,10 @@ public final class NetworkManager {
 
     private void onServerInvocation(String target, List<Object> args) {
         switch (target) {
+            case "RoundState" -> {
+                gameState.setRoundState(string(args, 0));
+                waitingForPosition = false;
+            }
             case "ArenaSnapshot" ->
                     gameState.applyArenaSnapshot(string(args, 0), integer(args, 1),
                             integer(args, 2), string(args, 3));
@@ -217,7 +221,8 @@ public final class NetworkManager {
     }
 
     private boolean canPlay() {
-        return isConnected() && gameState.getPlayerHealth() > 0 && gameState.getMatchResults().isEmpty();
+        return isConnected() && "InProgress".equals(gameState.getRoundState()) &&
+                gameState.getPlayerHealth() > 0 && gameState.getMatchResults().isEmpty();
     }
 
     public void sendMove(int targetX, int targetY) {

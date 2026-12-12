@@ -1,6 +1,6 @@
 namespace Bomberman.Server.src.Patterns.Observer;
 
-public enum GameEventType { BlockDestroyed, EnemyRemoved, PlayerLeft, MatchResults }
+public enum GameEventType { BlockDestroyed, EnemyRemoved, PlayerLeft, MatchResults, RoundStateChanged }
 
 public record GameEvent(GameEventType Type, string? Id = null, int X = 0, int Y = 0,
     int WinnerSlot = 0,

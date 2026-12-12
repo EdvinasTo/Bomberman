@@ -286,6 +286,20 @@ public class GamePanel extends JPanel {
                 FontMetrics metrics = g2.getFontMetrics();
                 g2.drawString(status, (getWidth() - metrics.stringWidth(status)) / 2,
                         getHeight() / 2 + 5);
+            } else if (!"InProgress".equals(gameState.getRoundState())) {
+                String status = switch (gameState.getRoundState()) {
+                    case "Starting" -> "Starting match...";
+                    case "Finished" -> "Match finished";
+                    default -> "Waiting for second player...";
+                };
+                g2.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 16));
+                g2.setColor(new Color(40, 40, 40, 225));
+                g2.fillRoundRect(112, getHeight() / 2 - 26,
+                        getWidth() - 224, 52, 12, 12);
+                g2.setColor(Color.WHITE);
+                FontMetrics metrics = g2.getFontMetrics();
+                g2.drawString(status, (getWidth() - metrics.stringWidth(status)) / 2,
+                        getHeight() / 2 + 5);
             }
 
         } finally {

@@ -103,6 +103,7 @@ public sealed class GameHub : Hub
             {
                 var position = _facade.JoinPlayer(playerId);
                 int slot = manager.GetPlayerSlot(playerId);
+                messages.Add(Clients.Caller.SendAsync("RoundState", manager.RoundState));
                 messages.Add(Clients.Caller.SendAsync("ArenaSnapshot", manager.Difficulty.ToString(),
                     manager.ArenaWidth, manager.ArenaHeight, manager.ArenaTiles));
                 messages.Add(Clients.Caller.SendAsync("PlayerSlot", slot));
