@@ -1,8 +1,9 @@
 ﻿using Bomberman.Server.src.Interfaces;
 using Bomberman.Server.src.Models;
+using Bomberman.Server.src.Patterns.Iterator;
 using Bomberman.Server.src.Patterns.Singleton;
 using Microsoft.AspNetCore.DataProtection.KeyManagement.Internal;
-using Bomberman.Server.src.Patterns.Iterator;
+using Server.src.Patterns.ChainOfResponsibility;
 
 namespace Server.src.Facade;
 
@@ -12,12 +13,17 @@ public class GameFacade
     private readonly IBombService _bombService;
     private readonly GameManager _gameManager = GameManager.Instance;
     private readonly ILogger<GameFacade> _logger;
+    private readonly ActionHandler _bombChain;
 
     public GameFacade(IPlayerService playerService, IBombService bombService, ILogger<GameFacade> logger)
     {
         _playerService = playerService;
         _bombService = bombService;
         _logger = logger;
+        _bombChain = new RoundStateHandler(_gameManager.RoundContext);
+        _bombChain.SetNext(new PlayerConnectedHandler(_gameManager))
+                  .SetNext(new PlayerAliveHandler(_gameManager))
+                  .SetNext(new BombAvailableHandler(_gameManager));
     }
 
     public PlayerPosition MovePlayer(string id, int x, int y) =>
@@ -30,20 +36,17 @@ public class GameFacade
     _playerService.GetPlayerHealth(id);
 
     // bombs
-    public Task PlaceBomb(string id)
+    public async Task PlaceBomb(string id)
     {
+        if (!_bombChain.Handle(new ActionContext(id))) return;
         try
         {
-            _bombService.TryPlaceBombAsync(id);
+            await _bombService.TryPlaceBombAsync(id);
         }
         catch (Exception ex)
         {
-            _logger.LogError(
-                ex,
-                "Failed to process bomb for connection {ConnectionId}",
-                id);
+            _logger.LogError(ex, "Failed to process bomb for connection {ConnectionId}", id);
         }
-        return Task.CompletedTask;
     }
 
     public void CancelBomb(string id) =>

@@ -60,6 +60,9 @@ public sealed class GameManager : IGameSubject
     internal bool IsRoundStarting => _roundContext.IsStarting;
     internal bool IsRoundActive => !_playerSlots.IsEmpty && _roundContext.AllowsGameplay;
     internal string RoundState => _roundContext.CurrentState.Name;
+    internal GameRoundContext RoundContext => _roundContext;
+    internal bool HasPlayerSlot(string connectionId) => _playerSlots.ContainsKey(connectionId);
+    internal bool HasFreeBomb(string connectionId) => !_playersWithActiveBombs.ContainsKey(connectionId);
 
     // Called once at server startup, before clients join.
     public void ConfigureArena(ArenaDifficulty difficulty)
