@@ -9,6 +9,8 @@ public sealed class IndestructibleBlock : Block
     {
     }
 
+    public override Block DeepClone() => new IndestructibleBlock();
+
     public override void TakeDamage(int damage)
     {
         // This block cannot be damaged.

@@ -2,6 +2,9 @@ using System.Collections.Concurrent;
 using Bomberman.Server.Blocks;
 using Bomberman.Server.src.Models;
 using Bomberman.Server.src.Patterns.Iterator;
+using Bomberman.Server.src.Patterns.Composite;
+using Bomberman.Server.src.Patterns.Visitor;
+using Bomberman.Server.src.Patterns.Memento;
 
 namespace Bomberman.Server.src.Builder;
 
@@ -14,7 +17,33 @@ public sealed class Arena : IIterableCollection<ArenaTile>
     public PlayerPosition Player1Spawn { get; private set; } = new(80, 80);
     public PlayerPosition Player2Spawn { get; private set; } = new(550, 430);
 
+    // Keep this dictionary as the single source of block state. GameManager keeps a
+    // reference to it, and Composite ArenaCell objects read it live.
     public ConcurrentDictionary<(int X, int Y), Block> Blocks { get; } = new();
+
+    private ArenaGroup? _root;
+
+    public IArenaComponent GetRoot() => _root ??
+        throw new InvalidOperationException("Arena size must be set first.");
+
+    public int GetCellCount() => GetRoot().GetCellCount();
+
+    public void Accept(IArenaVisitor visitor) => GetRoot().Accept(visitor);
+
+    public ArenaStatistics GetStatistics()
+    {
+        var visitor = new ArenaStatisticsVisitor();
+        Accept(visitor);
+        return visitor.GetStatistics();
+    }
+
+    public IReadOnlyList<string> Validate()
+    {
+        var visitor = new ArenaValidationVisitor(this);
+        Accept(visitor);
+        return visitor.GetErrors();
+    }
+
 
     public void SetSize(int width, int height)
     {
@@ -22,6 +51,16 @@ public sealed class Arena : IIterableCollection<ArenaTile>
             throw new ArgumentOutOfRangeException(nameof(width), "Arena is too small.");
         Width = width;
         Height = height;
+
+        // The root owns rows; each row owns its individual cells (Composite).
+        _root = new ArenaGroup("Arena");
+        for (int row = 0; row < height; row++)
+        {
+            var group = new ArenaGroup($"Row {row}");
+            for (int column = 0; column < width; column++)
+                group.Add(new ArenaCell(this, column * TileSize, row * TileSize));
+            _root.Add(group);
+        }
     }
 
     public void SetBlock(int x, int y, Block block)
@@ -61,6 +100,40 @@ public sealed class Arena : IIterableCollection<ArenaTile>
                 return false;
 
         return true;
+    }
+
+    // Originator methods for the Memento pattern.
+    public ArenaMemento CreateMemento()
+    {
+        if (_root is null)
+            throw new InvalidOperationException("Cannot save an uninitialized arena.");
+
+        var cells = new List<ArenaCellState>(Width * Height);
+        for (int row = 0; row < Height; row++)
+        for (int column = 0; column < Width; column++)
+        {
+            int x = column * TileSize;
+            int y = row * TileSize;
+            cells.Add(new ArenaCellState(x, y, GetBlock(x, y)));
+        }
+
+        return new ArenaMemento(Width, Height, Player1Spawn, Player2Spawn, cells);
+    }
+
+    public void Restore(ArenaMemento memento)
+    {
+        ArgumentNullException.ThrowIfNull(memento);
+        // IMPORTANT: mutate the existing dictionary, rather than replace it.
+        // GameManager._blocks holds the same instance and must see restored cells.
+        Blocks.Clear();
+        SetSize(memento.Width, memento.Height);
+        foreach (var state in memento.GetCellsForRestoration())
+        {
+            var restoredBlock = state.CreateBlockCopy();
+            if (restoredBlock is not null)
+                SetBlock(state.X, state.Y, restoredBlock);
+        }
+        SetPlayerSpawns(memento.Player1Spawn, memento.Player2Spawn);
     }
 
     public IGameIterator<ArenaTile> CreateIterator() =>

@@ -9,5 +9,14 @@ public sealed class DestructibleBlock : Block
     public DestructibleBlock(IDamageSystem damageSystem)
         : base(1, damageSystem)
     {
+        ArgumentNullException.ThrowIfNull(damageSystem);
     }
+
+    private DestructibleBlock(int health, IDamageSystem damageSystem)
+        : base(health, damageSystem)
+    {
+    }
+
+    public override Block DeepClone() =>
+        new DestructibleBlock(Health, DamageSystem!.Clone());
 }

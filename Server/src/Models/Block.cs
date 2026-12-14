@@ -18,6 +18,10 @@ public abstract class Block
         _damageSystem = damageSystem;
     }
 
+    protected IDamageSystem? DamageSystem => _damageSystem;
+
+    public abstract Block DeepClone();
+
     public virtual void TakeDamage(int damage)
     {
         if (_damageSystem == null || IsDestroyed || damage <= 0)

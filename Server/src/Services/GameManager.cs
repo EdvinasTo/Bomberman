@@ -8,6 +8,8 @@ using Bomberman.Server.src.Patterns.Strategy;
 using Bomberman.Server.src.Patterns.Observer;
 using Bomberman.Server.src.Patterns.Iterator;
 using Bomberman.Server.src.Patterns.State;
+using Bomberman.Server.src.Patterns.Memento;
+using Bomberman.Server.src.Patterns.Visitor;
 
 namespace Bomberman.Server.src.Patterns.Singleton;
 
@@ -21,6 +23,7 @@ public sealed class GameManager : IGameSubject
     private readonly ConcurrentDictionary<string, PlayerPosition> _playerPositions = new();
     private readonly ConcurrentDictionary<string, (int X, int Y, bool IsArmed)> _playersWithActiveBombs = new();
     private Arena _arena = null!;
+    private readonly ArenaHistory _arenaHistory = new();
     private ConcurrentDictionary<(int X, int Y), Block> _blocks = null!;
     private ArenaDifficulty _difficulty = ArenaDifficulty.Easy;
     private ArenaDifficulty _defaultDifficulty = ArenaDifficulty.Easy;
@@ -85,6 +88,39 @@ public sealed class GameManager : IGameSubject
         _arena = new ArenaDirector().Construct(builder);
         _blocks = _arena.Blocks;
         _difficulty = difficulty;
+        // Every newly built round starts with a checkpoint of its arena layout.
+        _arenaHistory.Clear();
+        _arenaHistory.Save(_arena);
+    }
+
+    public ArenaStatistics GetArenaStatistics()
+    {
+        lock (syncRoot)
+            return _arena.GetStatistics();
+    }
+
+    public void SaveArenaCheckpoint()
+    {
+        lock (syncRoot)
+        {
+            // Avoid saving an inconsistent, mid-explosion layout.
+            if (!_playerSlots.IsEmpty)
+                throw new InvalidOperationException("Arena checkpoints can be saved only without connected players.");
+            _arenaHistory.Save(_arena);
+        }
+    }
+
+    public bool RestoreArenaCheckpoint()
+    {
+        lock (syncRoot)
+        {
+            // Restoring while clients are connected would require an ArenaSnapshot
+            // broadcast and resetting player/bomb/enemy positions. Do not silently
+            // desynchronize the multiplayer session.
+            if (!_playerSlots.IsEmpty)
+                throw new InvalidOperationException("Restore is available only when no players are connected.");
+            return _arenaHistory.RestoreLast(_arena);
+        }
     }
 
     public bool TryReservePlayerSlot(string connectionId, ArenaDifficulty? difficulty = null)

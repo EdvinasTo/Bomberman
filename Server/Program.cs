@@ -7,6 +7,8 @@ using Bomberman.Server.src.Services;
 using Microsoft.AspNetCore.SignalR;
 using Server.src.Facade;
 using Bomberman.Server.src.Builder;
+using Bomberman.Server.src.Patterns;
+
 
 // GoF Builder demonstration without starting the network server.
 if (args.Contains("--demo-builder", StringComparer.OrdinalIgnoreCase))

@@ -21,6 +21,12 @@ public abstract class ArenaBuilderBase : IArenaBuilder
         SetPlayerSpawnPositions();
         if (!_arena.IsValidLayout())
             throw new InvalidOperationException("The generated arena layout is invalid.");
+
+        // Visitor checks the completed Composite structure and gameplay constraints.
+        var errors = _arena.Validate();
+        if (errors.Count != 0)
+            throw new InvalidOperationException("Arena validation failed: " +
+                string.Join("; ", errors));
         return _arena;
     }
 
