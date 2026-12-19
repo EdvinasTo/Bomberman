@@ -42,3 +42,11 @@ VS Code terminale: `java -version`, `javac -version`, `dotnet --version`. JDK tu
 # Paleidimas Su LoggingGameSoundProxy
 java "-Dbomberman.sound.logExplosion=true" -cp "Client\target\proxy-check\classes;Client\src\main\resources" bomberman.Main
 ```
+## Memento ir Visitor tiesiogiai veikiančiame žaidime
+
+Atskiras demonstracinis režimas nereikalingas. Paleiskite įprastą serverį ir klientą; žaidimo apačioje rodoma rezultatų juosta.
+**F6** – Visitor statistika (toliau atsinaujina automatiškai), **F7** – išsaugoti Memento,
+**F8** – atkurti (sienos atvaizduojamos visiems klientams), **F9** – Visitor arenos validavimas,
+**F10** – pašalinti vieną sunaikinamą sieną vietiniam bandymui su vienu klientu.
+Diagnostika veikia tik su `Arena:EnableLiveDiagnostics=true` ir vietiniu (`localhost`) ryšiu.
+Išsamios instrukcijos ir tikslus pakeistų failų sąrašas: [LIVE_VISITOR_MEMENTO_LT.md](LIVE_VISITOR_MEMENTO_LT.md).

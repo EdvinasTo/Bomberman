@@ -38,7 +38,8 @@ public class GamePanel extends JPanel {
         this.gameState = gameState;
         this.networkManager = networkManager;
 
-        setPreferredSize(new Dimension(660, 540));
+        // The 11x9 arena remains 660x540; the extra 70px is a diagnostics footer.
+        setPreferredSize(new Dimension(660, 610));
         setBackground(Color.WHITE);
         setFocusable(true);
 
@@ -86,6 +87,13 @@ public class GamePanel extends JPanel {
             }
         });
 
+        // Live Visitor and Memento commands, while playing in the normal game window.
+        bindArenaKey("F6", "ARENA_STATS", networkManager::inspectArenaStatistics);
+        bindArenaKey("F7", "ARENA_SAVE", networkManager::saveArenaCheckpoint);
+        bindArenaKey("F8", "ARENA_RESTORE", networkManager::restoreArenaCheckpoint);
+        bindArenaKey("F9", "ARENA_VALIDATE", networkManager::validateCurrentArena);
+        bindArenaKey("F10", "ARENA_REMOVE_WALL", networkManager::removeOneDestructibleForInspection);
+
         //UNDO
         getInputMap(WHEN_IN_FOCUSED_WINDOW)
                 .put(KeyStroke.getKeyStroke("pressed Z"), "UNDO");
@@ -94,6 +102,14 @@ public class GamePanel extends JPanel {
             public void actionPerformed(ActionEvent e) {
                 networkManager.sendUndo();
             }
+        });
+    }
+
+    private void bindArenaKey(String key, String action, Runnable command) {
+        getInputMap(WHEN_IN_FOCUSED_WINDOW)
+                .put(KeyStroke.getKeyStroke("pressed " + key), action);
+        getActionMap().put(action, new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent e) { command.run(); }
         });
     }
 
@@ -275,6 +291,19 @@ public class GamePanel extends JPanel {
             g2.drawString("Arena: " + gameState.getArenaDifficulty()
                     + "   Theme: " + (neonTheme ? "Neon" : "Standard"), 210, 24);
 
+            // Non-overlapping HUD: keep visitor results and Memento feedback visible
+            // without drawing over the lower rows of the arena.
+            g2.setColor(new Color(17, 22, 32));
+            g2.fillRect(0, gameState.getArenaHeight() * 60, getWidth(), 70);
+            g2.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 11));
+            g2.setColor(new Color(170, 197, 226));
+            g2.drawString("F6 Stats  |  F7 Save  |  F8 Restore  |  F9 Validate  |  F10 Remove 1 wall (local)",
+                    12, 558);
+            g2.setColor(Color.WHITE);
+            drawFittedHudLine(g2, gameState.getArenaStatisticsMessage(), 581);
+            g2.setColor(new Color(236, 205, 132));
+            drawFittedHudLine(g2, gameState.getArenaDiagnosticMessage(), 599);
+
             // A visible connection indicator makes startup failures easier to diagnose.
             if (!networkManager.isConnected()) {
                 g2.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 12));
@@ -306,4 +335,14 @@ public class GamePanel extends JPanel {
             g2.dispose();
         }
     }
+    private void drawFittedHudLine(Graphics2D g, String message, int baseline) {
+        if (message == null || message.isBlank()) return;
+        FontMetrics metrics = g.getFontMetrics();
+        int maxWidth = getWidth() - 24;
+        String visible = message;
+        while (visible.length() > 4 && metrics.stringWidth(visible) > maxWidth)
+            visible = visible.substring(0, visible.length() - 4) + "...";
+        g.drawString(visible, 12, baseline);
+    }
+
 }

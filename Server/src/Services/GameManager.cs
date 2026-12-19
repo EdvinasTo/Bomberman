@@ -99,13 +99,29 @@ public sealed class GameManager : IGameSubject
             return _arena.GetStatistics();
     }
 
+    public IReadOnlyList<string> GetArenaValidationErrors()
+    {
+        lock (syncRoot)
+            return _arena.Validate(); // ArenaValidationVisitor traverses the actual Composite tree.
+    }
+
+    public int ArenaCheckpointCount
+    {
+        get { lock (syncRoot) return _arenaHistory.Count; }
+    }
+
+    private void EnsureNoActiveBombsForArenaDiagnostics()
+    {
+        // BombService and the Hub share RoundLock; this also protects explosions in progress.
+        if (!_playersWithActiveBombs.IsEmpty)
+            throw new InvalidOperationException("Wait until all bombs and explosions finish.");
+    }
+
     public void SaveArenaCheckpoint()
     {
         lock (syncRoot)
         {
-            // Avoid saving an inconsistent, mid-explosion layout.
-            if (!_playerSlots.IsEmpty)
-                throw new InvalidOperationException("Arena checkpoints can be saved only without connected players.");
+            EnsureNoActiveBombsForArenaDiagnostics();
             _arenaHistory.Save(_arena);
         }
     }
@@ -114,12 +130,31 @@ public sealed class GameManager : IGameSubject
     {
         lock (syncRoot)
         {
-            // Restoring while clients are connected would require an ArenaSnapshot
-            // broadcast and resetting player/bomb/enemy positions. Do not silently
-            // desynchronize the multiplayer session.
-            if (!_playerSlots.IsEmpty)
-                throw new InvalidOperationException("Restore is available only when no players are connected.");
-            return _arenaHistory.RestoreLast(_arena);
+            EnsureNoActiveBombsForArenaDiagnostics();
+            // A checkpoint contains blocks/spawn positions, but not live player/enemy state.
+            var occupied = _playerPositions.Values
+                .Concat(_enemies.Values.Select(enemy =>
+                    new PlayerPosition(enemy.Position.X, enemy.Position.Y)))
+                .ToArray();
+            return _arenaHistory.RestoreLast(_arena, occupied);
+        }
+    }
+
+    // Optional live inspection with just one connected player (no separate demo executable).
+    // Called only by locally authenticated diagnostic hub methods; not part of game rules.
+    public (int X, int Y)? RemoveOneDestructibleForInspection()
+    {
+        lock (syncRoot)
+        {
+            EnsureNoActiveBombsForArenaDiagnostics();
+            foreach (var pair in _blocks.OrderBy(entry => entry.Key.Y)
+                         .ThenBy(entry => entry.Key.X))
+            {
+                if (!pair.Value.IsDestructible) continue;
+                if (_blocks.TryRemove(pair.Key, out _))
+                    return pair.Key;
+            }
+            return null;
         }
     }
 

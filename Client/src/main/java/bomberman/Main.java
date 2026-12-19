@@ -153,6 +153,7 @@ public class Main {
     private static void showScreen(JFrame frame, JPanel panel, JButton defaultButton) {
         frame.setContentPane(panel);
         frame.getRootPane().setDefaultButton(defaultButton);
+        frame.pack(); // Recalculate when switching 540px menu to 610px game with HUD.
         frame.validate();
         frame.repaint();
     }

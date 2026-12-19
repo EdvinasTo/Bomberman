@@ -120,6 +120,31 @@ public sealed class Arena : IIterableCollection<ArenaTile>
         return new ArenaMemento(Width, Height, Player1Spawn, Player2Spawn, cells);
     }
 
+    // Check an opaque saved state before changing the live arena.
+    // Players/enemies are not saved by this Memento and must not end up inside restored walls.
+    public void EnsureRestorationIsSafe(
+        ArenaMemento memento, IEnumerable<PlayerPosition> occupiedPositions)
+    {
+        ArgumentNullException.ThrowIfNull(memento);
+        ArgumentNullException.ThrowIfNull(occupiedPositions);
+        if (memento.Width != Width || memento.Height != Height)
+            throw new InvalidOperationException("Checkpoint dimensions differ from the current arena.");
+
+        const int entitySize = 30;
+        var occupied = occupiedPositions.ToArray();
+        foreach (var state in memento.GetCellsForRestoration())
+        {
+            if (state.BlockType == "Floor") continue;
+            foreach (var entity in occupied)
+            {
+                if (entity.X < state.X + TileSize && entity.X + entitySize > state.X &&
+                    entity.Y < state.Y + TileSize && entity.Y + entitySize > state.Y)
+                    throw new InvalidOperationException(
+                        $"A player/enemy stands on a saved wall at ({state.X}, {state.Y}); move away first.");
+            }
+        }
+    }
+
     public void Restore(ArenaMemento memento)
     {
         ArgumentNullException.ThrowIfNull(memento);

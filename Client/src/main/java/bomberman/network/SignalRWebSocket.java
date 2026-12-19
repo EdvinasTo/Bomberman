@@ -79,7 +79,12 @@ public final class SignalRWebSocket implements WebSocket.Listener, AutoCloseable
     /** Fixed hub method names are written as JSON. Arguments are integer coordinates only. */
     public void send(String method, int... arguments) {
         if (!connected || closing) return;
-        if (!"Move".equals(method) && !"PlaceBomb".equals(method) && !"Undo".equals(method)) {
+        if (!"Move".equals(method) && !"PlaceBomb".equals(method) && !"Undo".equals(method) &&
+                !"InspectArenaStatistics".equals(method) &&
+                !"ValidateCurrentArena".equals(method) &&
+                !"SaveArenaCheckpoint".equals(method) &&
+                !"RestoreArenaCheckpoint".equals(method) &&
+                !"RemoveOneDestructibleForInspection".equals(method)) {
             throw new IllegalArgumentException("Unsupported SignalR hub method: " + method);
         }
         StringBuilder json = new StringBuilder("{\"type\":1,\"target\":\"")

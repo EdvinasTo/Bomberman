@@ -30,6 +30,7 @@ public final class NetworkManager {
     private volatile boolean connectionEnded;
     private volatile boolean closing;
     private volatile boolean waitingForPosition;
+    private volatile boolean monitorArenaStatistics;
 
     public NetworkManager(GameState gameState, Runnable onStateUpdated,
                           ClientSoundEvents soundEvents) {
@@ -67,9 +68,20 @@ public final class NetworkManager {
                 gameState.setRoundState(string(args, 0));
                 waitingForPosition = false;
             }
-            case "ArenaSnapshot" ->
-                    gameState.applyArenaSnapshot(string(args, 0), integer(args, 1),
-                            integer(args, 2), string(args, 3));
+            case "ArenaSnapshot" -> {
+                gameState.applyArenaSnapshot(string(args, 0), integer(args, 1),
+                        integer(args, 2), string(args, 3));
+                refreshArenaStatisticsIfEnabled();
+            }
+            case "ArenaStatistics" -> gameState.setArenaStatisticsMessage(
+                    "Visitor: floor=" + integer(args, 0) + "  breakable=" + integer(args, 1)
+                    + "  solid=" + integer(args, 2) + "  groups=" + integer(args, 3)
+                    + "  total=" + integer(args, 4));
+            case "ArenaDiagnostics" -> {
+                String message = string(args, 0);
+                gameState.setArenaDiagnosticMessage(message);
+                System.out.println("[Bomberman arena] " + message);
+            }
             case "PlayerSlot" -> gameState.setLocalPlayerSlot(integer(args, 0));
             case "GameFull" -> endConnection(args.isEmpty()
                     ? "This game already has two players." : string(args, 0));
@@ -116,7 +128,10 @@ public final class NetworkManager {
                     string(args, 0), integer(args, 1), integer(args, 2), integer(args, 3));
             case "EnemyHealth" -> gameState.updateEnemyHealth(string(args, 0), integer(args, 1));
             case "EnemyRemoved" -> gameState.removeEnemy(string(args, 0));
-            case "BlockDestroyed" -> gameState.removeBlock(integer(args, 0), integer(args, 1));
+            case "BlockDestroyed" -> {
+                gameState.removeBlock(integer(args, 0), integer(args, 1));
+                refreshArenaStatisticsIfEnabled();
+            }
             default -> System.out.println("Unknown SignalR event: " + target);
         }
         notifyUI();
@@ -241,6 +256,34 @@ public final class NetworkManager {
     public void sendUndo() {
         SignalRWebSocket connection = hub;
         if (canPlay() && connection != null) connection.send("Undo");
+    }
+
+    // F6 activates live statistics: refresh automatically after walls or arena change.
+    public void inspectArenaStatistics() {
+        monitorArenaStatistics = true;
+        sendArenaInspection("InspectArenaStatistics");
+    }
+
+    public void validateCurrentArena() { sendArenaInspection("ValidateCurrentArena"); }
+    public void saveArenaCheckpoint() { sendArenaInspection("SaveArenaCheckpoint"); }
+    public void restoreArenaCheckpoint() { sendArenaInspection("RestoreArenaCheckpoint"); }
+    public void removeOneDestructibleForInspection() {
+        sendArenaInspection("RemoveOneDestructibleForInspection");
+    }
+
+    private void sendArenaInspection(String command) {
+        SignalRWebSocket connection = hub;
+        if (isConnected() && connection != null) connection.send(command);
+        else {
+            gameState.setArenaDiagnosticMessage("Arena inspection: connect to the server first.");
+            notifyUI();
+        }
+    }
+
+    private void refreshArenaStatisticsIfEnabled() {
+        if (!monitorArenaStatistics) return;
+        SignalRWebSocket connection = hub;
+        if (connection != null && isConnected()) connection.send("InspectArenaStatistics");
     }
 
     public void disconnect() {

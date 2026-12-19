@@ -14,6 +14,8 @@ public class GameState {
     private int playerY = 80;
     private volatile int localPlayerSlot = 1;
     private volatile String arenaDifficulty = "Easy";
+    private volatile String arenaStatisticsMessage = "";
+    private volatile String arenaDiagnosticMessage = "F6 Stats | F7 Save | F8 Restore | F9 Validate | F10 Remove 1 wall";
     private volatile int arenaWidth = 11;
     private volatile int arenaHeight = 9;
     private volatile int playerHealth = 3;
@@ -65,6 +67,15 @@ public class GameState {
         this.arenaWidth = width;
         this.arenaHeight = height;
         this.arenaDifficulty = difficulty;
+    }
+
+    public String getArenaStatisticsMessage() { return arenaStatisticsMessage; }
+    public void setArenaStatisticsMessage(String text) {
+        arenaStatisticsMessage = text == null ? "" : text;
+    }
+    public String getArenaDiagnosticMessage() { return arenaDiagnosticMessage; }
+    public void setArenaDiagnosticMessage(String text) {
+        arenaDiagnosticMessage = text == null ? "" : text;
     }
 
     public int getArenaWidth() { return arenaWidth; }
