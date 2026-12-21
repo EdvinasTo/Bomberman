@@ -1,11 +1,12 @@
+using Bomberman.Server.Blocks.Damage;
 using Bomberman.Server.src.Controllers;
 using Bomberman.Server.src.Interfaces;
+using Bomberman.Server.src.Patterns.FactoryMethod;
+using Bomberman.Server.src.Patterns.Prototype;
 using Bomberman.Server.src.Patterns.Singleton;
 using Bomberman.Server.src.Patterns.Strategy;
 using Microsoft.AspNetCore.SignalR;
-using Bomberman.Server.Blocks.Damage;
-using Bomberman.Server.src.Patterns.FactoryMethod;
-using Bomberman.Server.src.Patterns.Prototype;
+using Server.src.Patterns.Mediator;
 
 namespace Bomberman.Server.src.Services;
 
@@ -21,6 +22,7 @@ public sealed class EnemyService : BackgroundService
     private readonly MovementStrategyCreator _fleeCreator = new FleeFromPlayerCreator();
     private readonly Dictionary<string, IEnemyPrototype> _prototypes = new();
     private readonly Dictionary<string, long> _nextContactHitAt = new();
+    private IGameMediator? _mediator;
 
     private const int ContactDamageCooldownMs = 1000;
 
@@ -42,6 +44,9 @@ public sealed class EnemyService : BackgroundService
             _patrolCreator,
             new HealthBasedDamage()));
     }
+
+    public void SetMediator(IGameMediator mediator)
+        => _mediator = mediator;
 
     protected override async Task ExecuteAsync(
         CancellationToken stoppingToken)
@@ -216,6 +221,22 @@ public sealed class EnemyService : BackgroundService
                 return candidate;
 
         throw new InvalidOperationException("Arena has no free enemy spawn cell.");
+    }
+
+    public void DamageInRadius(ExplosionData e)
+    {
+        var cells = _gameManager.GetBlastCells(e.X, e.Y, e.Radius);
+        foreach (var pair in _gameManager.GetEnemies())
+        {
+            var enemy = pair.Value;
+            if (!GameManager.IsInBlast(enemy.Position.X, enemy.Position.Y, cells))
+                continue;
+
+            enemy.TakeDamage(1);
+            e.EnemyHits.Add(new EnemyHit(pair.Key, enemy.Health));
+            if (enemy.IsDead && _gameManager.RemoveEnemy(pair.Key))
+                e.EnemiesDefeated++;
+        }
     }
 
     private static double DistanceSquared(

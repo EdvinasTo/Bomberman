@@ -8,6 +8,8 @@ using Microsoft.AspNetCore.SignalR;
 using Server.src.Facade;
 using Bomberman.Server.src.Builder;
 using Bomberman.Server.src.Patterns;
+using Server.src.Patterns.Mediator;
+using Server.src.Patterns.Interpreter;
 
 
 // GoF Builder demonstration without starting the network server.
@@ -49,12 +51,25 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<IPlayerService, PlayerService>();
 builder.Services.AddSingleton<IBombService, BombService>();
-builder.Services.AddSingleton<EnemyService>();
 builder.Services.AddSingleton<CommandInvoker>();
 builder.Services.AddSingleton<GameFacade>();
-builder.Services.AddHostedService<EnemyService>(sp => sp.GetRequiredService<EnemyService>());
+// EnemyService is registered once as a singleton and re-used as the hosted service,
+// so the mediator is wired into the same running instance.
+builder.Services.AddSingleton<EnemyService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<EnemyService>());
+builder.Services.AddHostedService<ConsoleCommandService>();
 
 var app = builder.Build();
+
+// Mediator: coordinates BombService, PlayerService, EnemyService (and GameManager).
+var playerService = app.Services.GetRequiredService<IPlayerService>();
+var enemyService = app.Services.GetRequiredService<EnemyService>();
+var bombService = app.Services.GetRequiredService<IBombService>();
+
+IGameMediator mediator = new GameMediator(playerService, enemyService);
+bombService.SetMediator(mediator);   // requires: void SetMediator(IGameMediator m); on IBombService
+playerService.SetMediator(mediator); // requires: void SetMediator(IGameMediator m); on IPlayerService
+enemyService.SetMediator(mediator);
 
 // Configure the server-authoritative arena before the multiplayer session begins.
 var difficultyText = app.Configuration["Arena:Difficulty"] ?? "Easy";

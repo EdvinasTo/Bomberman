@@ -1,4 +1,5 @@
 using Bomberman.Server.src.Models;
+using Server.src.Patterns.Mediator;
 
 namespace Bomberman.Server.src.Interfaces;
 
@@ -7,6 +8,7 @@ public interface IPlayerService
     PlayerPosition UpdatePosition(string connectionId, int x, int y);
 
     PlayerPosition GetPosition(string connectionId);
+    void SetMediator(IGameMediator mediator);
 
     IReadOnlyCollection<KeyValuePair<string, PlayerPosition>>
         GetAllPositions();

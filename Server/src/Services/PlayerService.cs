@@ -1,12 +1,17 @@
 using Bomberman.Server.src.Interfaces;
 using Bomberman.Server.src.Models;
 using Bomberman.Server.src.Patterns.Singleton;
+using Server.src.Patterns.Mediator;
 
 namespace Bomberman.Server.src.Services;
 
 public sealed class PlayerService : IPlayerService
 {
     private readonly GameManager _gameManager = GameManager.Instance;
+    private IGameMediator? _mediator;
+
+    public void SetMediator(IGameMediator mediator)
+    => _mediator = mediator;
 
     public PlayerPosition UpdatePosition(
         string connectionId, int x, int y) =>

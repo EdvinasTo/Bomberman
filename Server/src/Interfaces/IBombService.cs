@@ -1,3 +1,4 @@
+using Server.src.Patterns.Mediator;
 using System.Threading.Tasks;
 
 namespace Bomberman.Server.src.Interfaces
@@ -6,5 +7,6 @@ namespace Bomberman.Server.src.Interfaces
     {
         Task TryPlaceBombAsync(string connectionId);
         void RemovePlayerBomb(string connectionId);
+        void SetMediator(IGameMediator m);
     }
 }
